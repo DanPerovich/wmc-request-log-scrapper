@@ -63,6 +63,26 @@ $EDITOR .env          # set WMC_API_KEY and WMC_MOCK_API_ID at minimum
 python scraper.py
 ```
 
+## Viewing collected logs
+
+A browser-based viewer is included that mirrors the WireMock Cloud request log
+UI — split-panel layout with a filterable request list on the left and full
+request/response detail on the right.
+
+```bash
+python viewer.py
+```
+
+Then open **http://localhost:5001** in your browser.  The viewer reads all
+`logs/requests-*.jsonl` files and honours the same `WMC_OUTPUT_DIR` env var as
+the scraper.
+
+To use a different port:
+
+```bash
+PORT=8080 python viewer.py
+```
+
 ## Scheduling with cron
 
 Run every 5 minutes, writing logs to an absolute path:

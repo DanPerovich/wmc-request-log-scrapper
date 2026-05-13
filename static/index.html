@@ -1,0 +1,657 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Request Log Viewer</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:            #ffffff;
+      --bg-panel:      #f9fafb;
+      --bg-row-alt:    #f9fafb;
+      --bg-selected:   #eff6ff;
+      --border:        #e5e7eb;
+      --border-strong: #d1d5db;
+      --text:          #111827;
+      --text-muted:    #6b7280;
+      --text-dim:      #9ca3af;
+      --accent:        #2563eb;
+      --font:          -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      --font-mono:     ui-monospace, 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+
+      --get:    #2563eb;
+      --post:   #7c3aed;
+      --put:    #b45309;
+      --delete: #b91c1c;
+      --patch:  #047857;
+
+      --s2xx: #047857;
+      --s4xx: #b45309;
+      --s5xx: #b91c1c;
+    }
+
+    html, body { height: 100%; }
+
+    body {
+      font-family: var(--font);
+      color: var(--text);
+      background: var(--bg);
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    /* ── Layout ─────────────────────────────────────────────────────────── */
+    #app {
+      display: flex;
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    /* Loading / error state */
+    #app.state-loading,
+    #app.state-error {
+      align-items: center;
+      justify-content: center;
+      font-size: 14px;
+      color: var(--text-muted);
+    }
+
+    /* ── Left panel ─────────────────────────────────────────────────────── */
+    #left {
+      width: 340px;
+      flex-shrink: 0;
+      display: flex;
+      flex-direction: column;
+      border-right: 1px solid var(--border);
+      background: var(--bg-panel);
+      overflow: hidden;
+    }
+
+    #list-header {
+      padding: 8px 12px 8px;
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    #list-count {
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    #search {
+      width: 100%;
+      padding: 5px 9px;
+      font-size: 12px;
+      font-family: var(--font);
+      border: 1px solid var(--border-strong);
+      border-radius: 4px;
+      background: var(--bg);
+      color: var(--text);
+      outline: none;
+    }
+    #search::placeholder { color: var(--text-dim); }
+    #search:focus { border-color: var(--accent); }
+
+    #list {
+      flex: 1;
+      overflow-y: auto;
+    }
+
+    /* ── List item ──────────────────────────────────────────────────────── */
+    .item {
+      padding: 7px 12px 7px 10px;
+      border-bottom: 1px solid var(--border);
+      border-left: 2px solid transparent;
+      cursor: pointer;
+    }
+    .item:hover { background: #f3f4f6; }
+    .item.selected {
+      background: var(--bg-selected);
+      border-left-color: var(--accent);
+    }
+
+    .item-row1 {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 4px;
+    }
+    .item-url {
+      flex: 1;
+      min-width: 0;
+      font-size: 12px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .item-dt {
+      flex-shrink: 0;
+      text-align: right;
+      font-size: 11px;
+      color: var(--text-muted);
+      line-height: 1.35;
+    }
+
+    .item-row2 {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .item-warn {
+      margin-left: auto;
+      font-size: 13px;
+      color: #b45309;
+    }
+
+    /* ── Badges ─────────────────────────────────────────────────────────── */
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 1px 6px;
+      border-radius: 3px;
+      font-size: 11px;
+      font-weight: 700;
+      white-space: nowrap;
+      flex-shrink: 0;
+      letter-spacing: 0.03em;
+      color: #fff;
+    }
+
+    /* Method */
+    .m-GET    { background: var(--get); }
+    .m-POST   { background: var(--post); }
+    .m-PUT    { background: var(--put); }
+    .m-DELETE { background: var(--delete); }
+    .m-PATCH  { background: var(--patch); }
+    .m-HEAD, .m-OPTIONS { background: #6b7280; }
+
+    /* Status */
+    .s-2xx { background: var(--s2xx); }
+    .s-4xx { background: var(--s4xx); }
+    .s-5xx { background: var(--s5xx); }
+
+    /* Matched */
+    .matched {
+      background: #d1fae5;
+      color: #065f46;
+      font-size: 10px;
+      font-weight: 600;
+      padding: 1px 6px;
+      border-radius: 3px;
+      white-space: nowrap;
+    }
+
+    /* Event type */
+    .ev-requestVariable { background: #047857; }
+    .ev-stateChanged    { background: #1d4ed8; }
+    .ev-requireState    { background: #b45309; }
+    .ev-ERROR           { background: #b91c1c; }
+    .ev-OpenAPI         { background: #6b7280; }
+    .ev-key { background: #374151; font-weight: 600; }
+
+    /* ── Right panel ────────────────────────────────────────────────────── */
+    #right {
+      flex: 1;
+      overflow-y: auto;
+      background: var(--bg);
+    }
+
+    .empty-state {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      height: 100%;
+      font-size: 14px;
+      color: var(--text-muted);
+    }
+
+    /* ── Detail view ────────────────────────────────────────────────────── */
+    .detail {
+      padding: 24px 32px 40px;
+      max-width: 960px;
+    }
+
+    .detail-title {
+      font-size: 20px;
+      font-weight: 600;
+      margin-bottom: 22px;
+    }
+
+    .section { margin-bottom: 24px; }
+
+    .section-heading {
+      font-size: 16px;
+      font-weight: 600;
+      margin-bottom: 10px;
+    }
+
+    .sub-heading {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      margin-bottom: 8px;
+    }
+
+    /* ── KV table ───────────────────────────────────────────────────────── */
+    .kv {
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      overflow: hidden;
+      font-size: 13px;
+    }
+    .kv-row {
+      display: flex;
+      border-bottom: 1px solid var(--border);
+    }
+    .kv-row:last-child { border-bottom: none; }
+    .kv-row:nth-child(even) { background: var(--bg-row-alt); }
+    .kv-k {
+      width: 220px;
+      flex-shrink: 0;
+      padding: 5px 12px;
+      font-size: 12px;
+      color: var(--text-muted);
+      border-right: 1px solid var(--border);
+      word-break: break-word;
+    }
+    .kv-v {
+      flex: 1;
+      padding: 5px 12px;
+      font-size: 12px;
+      word-break: break-all;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    /* ── Code block ─────────────────────────────────────────────────────── */
+    .code {
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 12px 14px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.55;
+      overflow-x: auto;
+      white-space: pre;
+      color: var(--text);
+    }
+
+    /* ── Events table ───────────────────────────────────────────────────── */
+    .evts {
+      width: 100%;
+      border-collapse: collapse;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      overflow: hidden;
+      font-size: 12px;
+    }
+    .evts th {
+      background: var(--bg-panel);
+      padding: 6px 12px;
+      text-align: left;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--text-muted);
+      border-bottom: 1px solid var(--border-strong);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    .evts td {
+      padding: 6px 12px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: middle;
+    }
+    .evts tr:last-child td { border-bottom: none; }
+    .evts tr:nth-child(even) td { background: var(--bg-row-alt); }
+    .evts .result { color: var(--text-muted); font-size: 11px; max-width: 360px; word-break: break-word; }
+
+    /* ── Live indicator ─────────────────────────────────────────────────── */
+    #live-dot {
+      display: inline-block;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #9ca3af;
+      margin-left: 6px;
+      vertical-align: middle;
+      transition: background 0.3s;
+    }
+    #live-dot.active { background: #22c55e; }
+
+    /* ── Scrollbars ─────────────────────────────────────────────────────── */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #d1d5db; border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: #9ca3af; }
+  </style>
+</head>
+<body>
+  <div id="app" class="state-loading">Loading request logs…</div>
+
+  <script>
+    // ── State ────────────────────────────────────────────────────────────────
+    let allEntries = [];
+    let filteredEntries = [];
+    let selectedId = null;
+    let filterText = '';
+
+    // ── Helpers ──────────────────────────────────────────────────────────────
+    function esc(s) {
+      return String(s == null ? '' : s)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    function fmtDateParts(iso) {
+      const [date = '', rest = ''] = iso.split('T');
+      const time = rest.replace('Z', '');
+      const [hms = '', ms = ''] = time.split('.');
+      return { date, time: `${hms}.${ms.padEnd(3, '0')}` };
+    }
+
+    function fmtDateFull(iso) {
+      const { date, time } = fmtDateParts(iso);
+      return `${date} ${time}`;
+    }
+
+    function methodBadge(m) {
+      const cls = ['GET','POST','PUT','DELETE','PATCH','HEAD','OPTIONS'].includes(m)
+        ? `m-${m}` : 'm-GET';
+      return `<span class="badge ${cls}">${esc(m)}</span>`;
+    }
+
+    function statusBadge(s) {
+      const cls = s >= 500 ? 's-5xx' : s >= 400 ? 's-4xx' : 's-2xx';
+      return `<span class="badge ${cls}">${s}</span>`;
+    }
+
+    function evtTypeBadge(t) {
+      const cls = `ev-${t}`;
+      return `<span class="badge ${cls}">${esc(t)}</span>`;
+    }
+
+    function evtKeyBadge(k) {
+      return k ? `<span class="badge ev-key">${esc(k)}</span>` : '';
+    }
+
+    function evtResult(ev) {
+      const d = ev.data || {};
+      if (ev.type === 'ERROR' || ev.type === 'OpenAPI') return d.message || '';
+      if (ev.type === 'stateChanged') {
+        const preview = (d.newValue || '').replace(/\s+/g, ' ').slice(0, 80);
+        return `${d.operation || ''} → ${preview}${preview.length === 80 ? '…' : ''}`;
+      }
+      if (ev.type === 'requireState') return d.reason || '';
+      return d.value || '';
+    }
+
+    // ── Component renderers ───────────────────────────────────────────────────
+    function renderKV(rows) {
+      const html = rows.map(([k, v], i) =>
+        `<div class="kv-row">
+          <div class="kv-k">${esc(k)}</div>
+          <div class="kv-v">${v}</div>
+        </div>`
+      ).join('');
+      return `<div class="kv">${html}</div>`;
+    }
+
+    function renderListItem(entry) {
+      const req = entry.request;
+      const resp = entry.response || {};
+      const status = resp.status ?? 0;
+      const { date, time } = fmtDateParts(req.loggedDateString || '');
+      const sel = entry.id === selectedId ? ' selected' : '';
+      const hasError = status >= 500;
+
+      return `
+        <div class="item${sel}" data-id="${esc(entry.id)}">
+          <div class="item-row1">
+            ${methodBadge(req.method)}
+            <span class="item-url" title="${esc(req.url)}">${esc(req.url)}</span>
+            <div class="item-dt">${esc(date)}<br>${esc(time)}</div>
+          </div>
+          <div class="item-row2">
+            ${statusBadge(status)}
+            ${entry.wasMatched ? '<span class="matched">&#10003; MATCHED</span>' : ''}
+            ${hasError ? '<span class="item-warn">&#9888;</span>' : ''}
+          </div>
+        </div>`;
+    }
+
+    function renderDetail(entry) {
+      const req = entry.request;
+      const resp = entry.response || {};
+      const stub = entry.stubMapping || {};
+      const datetime = fmtDateFull(req.loggedDateString || '');
+
+      // Request KV rows
+      const reqRows = [
+        ['URL',          esc(req.url)],
+        ['Absolute URL', esc(req.absoluteUrl || '')],
+        ['Method',       methodBadge(req.method)],
+        ['Client IP',    esc(req.clientIp || '')],
+      ];
+      for (const [k, v] of Object.entries(req.headers || {})) {
+        reqRows.push([k, esc(v)]);
+      }
+
+      // Response KV rows
+      const respRows = [
+        ['Matched stub', esc(stub.name || '—')],
+        ['Status',       String(resp.status ?? '')],
+      ];
+      for (const [k, v] of Object.entries(resp.headers || {})) {
+        respRows.push([k, esc(v)]);
+      }
+
+      // Request body
+      const reqBodyHtml = req.body
+        ? `<div class="section">
+             <div class="sub-heading">Request body</div>
+             <pre class="code">${esc(req.body)}</pre>
+           </div>`
+        : '';
+
+      // Response body
+      const respBodyHtml = resp.body
+        ? `<div style="margin-top:12px"><pre class="code">${esc(resp.body)}</pre></div>`
+        : '';
+
+      // Sub-events
+      const subEvents = entry.subEvents || [];
+      const evtsHtml = subEvents.length === 0 ? '' : (() => {
+        const rows = subEvents.map(ev => {
+          const d = ev.data || {};
+          return `<tr>
+            <td>${evtTypeBadge(ev.type)}</td>
+            <td>${evtKeyBadge(d.key)}</td>
+            <td style="color:var(--text-muted)">${esc(d.context || '')}</td>
+            <td class="result">${esc(evtResult(ev))}</td>
+          </tr>`;
+        }).join('');
+        return `<div class="section">
+          <div class="section-heading">Dynamic state events</div>
+          <table class="evts">
+            <thead><tr><th>Type</th><th>Key</th><th>Context</th><th>Result</th></tr></thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>`;
+      })();
+
+      return `
+        <div class="detail">
+          <div class="detail-title">Request @ ${esc(datetime)}</div>
+
+          ${reqBodyHtml}
+
+          <div class="section">
+            ${renderKV(reqRows)}
+          </div>
+
+          <div class="section">
+            <div class="section-heading">Response</div>
+            ${renderKV(respRows)}
+            ${respBodyHtml}
+          </div>
+
+          ${evtsHtml}
+        </div>`;
+    }
+
+    // ── Render ────────────────────────────────────────────────────────────────
+    function entrySearchText(entry) {
+      const req  = entry.request  || {};
+      const resp = entry.response || {};
+      const stub = entry.stubMapping || {};
+      const parts = [
+        req.url,
+        req.absoluteUrl,
+        req.method,
+        req.clientIp,
+        req.body,
+        resp.status != null ? String(resp.status) : '',
+        resp.body,
+        stub.name,
+        stub.id,
+      ];
+      for (const [k, v] of Object.entries(req.headers  || {})) parts.push(k, v);
+      for (const [k, v] of Object.entries(resp.headers || {})) parts.push(k, v);
+      for (const ev of (entry.subEvents || [])) {
+        parts.push(ev.type);
+        const d = ev.data || {};
+        parts.push(d.key, d.context, d.message, d.value, d.reason, d.operation, d.newValue);
+      }
+      return parts.filter(Boolean).join('\n').toLowerCase();
+    }
+
+    function applyFilter() {
+      const q = filterText.trim().toLowerCase();
+      filteredEntries = q
+        ? allEntries.filter(e => entrySearchText(e).includes(q))
+        : allEntries;
+    }
+
+    function bindListClicks() {
+      document.querySelectorAll('.item').forEach(el => {
+        el.addEventListener('click', () => {
+          selectedId = el.dataset.id;
+          updateList();
+          updateDetail();
+          document.getElementById('right').scrollTop = 0;
+        });
+      });
+    }
+
+    function updateList() {
+      const listEl  = document.getElementById('list');
+      const countEl = document.getElementById('list-count');
+      if (!listEl) return;
+      listEl.innerHTML = filteredEntries.map(renderListItem).join('');
+      countEl.textContent = `Showing ${filteredEntries.length} of ${allEntries.length} requests`;
+      const sel = listEl.querySelector('.item.selected');
+      if (sel) sel.scrollIntoView({ block: 'nearest' });
+      bindListClicks();
+    }
+
+    function updateDetail() {
+      const rightEl = document.getElementById('right');
+      if (!rightEl) return;
+      if (selectedId) {
+        const entry = allEntries.find(e => e.id === selectedId);
+        rightEl.innerHTML = entry
+          ? renderDetail(entry)
+          : '<div class="empty-state">Select a request to view details</div>';
+      } else {
+        rightEl.innerHTML = '<div class="empty-state">Select a request to view details</div>';
+      }
+    }
+
+    function mount() {
+      const app = document.getElementById('app');
+      app.className = '';
+      app.innerHTML = `
+        <div id="left">
+          <div id="list-header">
+            <span id="list-count"></span><span id="live-dot" title="Auto-refreshing every 3 s"></span>
+            <input id="search" type="search" placeholder="Search requests…">
+          </div>
+          <div id="list"></div>
+        </div>
+        <div id="right"></div>`;
+
+      document.getElementById('search').addEventListener('input', e => {
+        filterText = e.target.value;
+        applyFilter();
+        // Keep selected item if it still passes the filter, otherwise pick first
+        if (selectedId && !filteredEntries.find(e => e.id === selectedId)) {
+          selectedId = filteredEntries.length ? filteredEntries[0].id : null;
+        }
+        updateList();
+        updateDetail();
+      });
+
+      updateList();
+      updateDetail();
+    }
+
+    // ── Polling ───────────────────────────────────────────────────────────────
+    const POLL_MS = 3000;
+    let mounted = false;
+
+    function flashDot() {
+      const dot = document.getElementById('live-dot');
+      if (!dot) return;
+      dot.classList.add('active');
+      setTimeout(() => dot.classList.remove('active'), 600);
+    }
+
+    function loadLogs() {
+      fetch('/api/logs')
+        .then(r => {
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+          return r.json();
+        })
+        .then(entries => {
+          const prevIds = new Set(allEntries.map(e => e.id));
+          const hasNew = entries.some(e => !prevIds.has(e.id));
+
+          allEntries = entries;
+
+          if (!mounted) {
+            applyFilter();
+            if (filteredEntries.length) selectedId = filteredEntries[0].id;
+            mount();
+            mounted = true;
+          } else if (hasNew) {
+            flashDot();
+            applyFilter();
+            // If nothing was selected yet, select the newest entry
+            if (!selectedId && filteredEntries.length) selectedId = filteredEntries[0].id;
+            updateList();
+          }
+        })
+        .catch(err => {
+          if (!mounted) {
+            const app = document.getElementById('app');
+            app.className = 'state-error';
+            app.textContent = `Failed to load logs: ${err.message}`;
+          }
+        });
+    }
+
+    loadLogs();
+    setInterval(loadLogs, POLL_MS);
+  </script>
+</body>
+</html>
